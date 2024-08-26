@@ -59,6 +59,59 @@ function generate_path(n=200, P0::Vector{Float64}=[0.0, 0.0, 3000.0];l=3.0)
     lpath[1:j]
 end
 
+function generate_segment(P0::Vector{Float64},pp::Vector{Float64};l=3.0)
+    Δθ = 16*π/180
+    _l = abs(l + randn())
+    ϕ = 2π*rand()
+    θ = Δθ*rand() 
+    _pp = pp./norm(pp)
+    m = nullspace(permutedims(_pp))
+    v = _l*(cos(ϕ)*sin(θ)*m[:,1] + sin(ϕ)*sin(θ)*m[:,2] +  cos(θ)*_pp)
+    v
+end
+
+function generate_path2(n=200, P0::Vector{Float64}=[0.0, 0.0, 3000.0];l=3.0,bottom=0.0, branch_prob=0.001)
+    lpath = NTuple{2,Vector{Float64}}[]
+    pp = Vector{Float64}[]
+    _pp = [0.0, 0.0, -1.0] 
+    # TODO: Allow branching
+    branches = [lpath]
+    vectors = [pp]
+    nsegments = [0]
+    tp = [Float64[]]
+    reached = false
+    while !reached
+        for ii in 1:length(branches)
+            branch = branches[ii]
+            _tp = tp[ii]
+            if !isempty(branch)
+                P0 = branch[end][2]
+                t0 = _tp[end]
+            else
+                t0 = 0.0
+            end
+            v = generate_segment(P0, _pp)
+            P1 = P0+v
+            push!(branch,(P0,P1))
+            nsegments[ii] += 1
+            push!(_tp, t0+1.0)
+            if P1[3] <= bottom || maximum(nsegments) >= n
+                reached = true
+                break
+            end
+            if rand() < branch_prob 
+                # new branch
+                v = generate_segment(P0, _pp)
+                push!(branches, [(P0, P0+v)])
+                push!(nsegments, 1)
+                push!(tp, [t0+1.0])
+            end
+        end
+        @show nsegments
+    end
+    branches, tp
+end
+
 """
 r: distance from contact point (i.e. ground) to the observer
 """
@@ -102,4 +155,35 @@ end
 
 function brode_pulse(x)
     -0.0279*x - 0.376*x^2 - 0.485x^3 + 0.596*x^4 - 0.1259x^5 
+end
+
+function visualize_bolt(lpath::Vector{NTuple{2,Vector{Float64}}})
+    zmin = minimum([min(lp[1][3], lp[2][3]) for lp in lpath])
+    zmax = maximum([max(lp[1][3], lp[2][3]) for lp in lpath])
+
+    ymin = minimum([min(lp[1][2], lp[2][2]) for lp in lpath])
+    ymax = maximum([max(lp[1][2], lp[2][2]) for lp in lpath])
+
+    xmin = minimum([min(lp[1][1], lp[2][1]) for lp in lpath])
+    xmax = maximum([max(lp[1][1], lp[2][1]) for lp in lpath])
+    with_theme(theme_dark()) do 
+        fig = Figure()
+        ax = Axis3(fig[1,1],backgroundcolor=:black, aspect=(1,1,1))
+        xlims!(ax, xmin,xmax)
+        ylims!(ax, ymin,ymax)
+        zlims!(ax, zmin,zmax)
+        hidedecorations!(ax)
+        ii = Observable(1)
+        ls = lift(ii) do i
+            [Point3f(p1)=>Point3f(p2) for (p1,p2) in lpath[1:i]]
+        end
+        
+        linesegments!(ax, ls, color=:white)
+        @async for i in 1:length(lpath)
+            ii[] = i
+            sleep(0.01)
+            yield()
+        end
+        fig
+    end
 end
